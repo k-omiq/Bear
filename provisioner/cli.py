@@ -17,9 +17,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import tempfile
-from typing import IO, Any, Dict, Optional, Tuple
+from typing import IO, Any, Callable, Dict, Optional, Tuple
+import urllib.parse
+import urllib.request
 import warnings
 
 from provisioner.protocol import (
@@ -86,6 +89,57 @@ def harden_environment() -> str:
     os.environ["GRPC_VERBOSITY"] = "NONE"
     os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
     return private
+
+
+# Every spelling of the proxy variables the desktop may pass through. When any is set,
+# the person chose the proxy for this helper, so the system proxy is left alone.
+_PROXY_VARIABLES = tuple(
+    name
+    for base in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+    for name in (base, base.lower())
+)
+PROXY_PROBE_SECONDS = 1.5
+
+
+def skip_unreachable_system_proxy(
+    getproxies: Callable[[], Dict[str, str]] = urllib.request.getproxies,
+    connect: Callable[..., Any] = socket.create_connection,
+) -> str:
+    """Connect directly when the system proxy is set but nothing answers on it.
+
+    With no proxy variable set, Python reads the proxy from System Settings on macOS
+    (and Internet Options on Windows), and Modal sends its API calls and uploads through
+    it. A VPN or proxy app that quits without clearing that setting leaves a proxy that
+    refuses every connection, so sign-in fails while a browser on the same Mac may still
+    work. In that case NO_PROXY=* makes every client in this helper connect directly.
+
+    Returns what was found, for the self-check: "env" (a proxy variable is set),
+    "none" (no system proxy), "system" (a system proxy that answers, kept) or
+    "skipped" (a system proxy that refused, bypassed).
+    """
+    if any(os.environ.get(name) for name in _PROXY_VARIABLES):
+        return "env"
+    try:
+        proxies = getproxies()
+    except Exception:
+        return "none"
+    proxy_url = proxies.get("https") or proxies.get("all")
+    if not proxy_url:
+        return "none"
+    parsed = urllib.parse.urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+    try:
+        host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return "system"
+    if not host:
+        return "system"
+    try:
+        connect((host, port), timeout=PROXY_PROBE_SECONDS).close()
+        return "system"
+    except OSError:
+        os.environ["NO_PROXY"] = "*"
+        os.environ["no_proxy"] = "*"
+        return "skipped"
 
 
 def ensure_deploy_importable() -> None:
@@ -179,14 +233,18 @@ def run_helper(stdin_stream=None, stdout_stream=None, progress_stream: Optional[
         return 0
 
 
-def self_check() -> Dict[str, Any]:
+def self_check(system_proxy: str = "") -> Dict[str, Any]:
     """Import everything a real run imports, without any network call.
 
     Used to smoke test the frozen helper: the deploy tree must import from files on
     disk, both SDKs with their data files must load, and both provider apps must build
     their objects. Beam's decorators need a channel, so a loopback one is set first.
     """
-    report: Dict[str, Any] = {"python": sys.version.split()[0], "frozen": bool(getattr(sys, "frozen", False))}
+    report: Dict[str, Any] = {
+        "python": sys.version.split()[0],
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "system_proxy": system_proxy,
+    }
     import deploy.cloud.common.api  # noqa: F401
     import deploy.cloud.common.jobs  # noqa: F401
     from deploy.cloud.beam.settings import BeamSettings
@@ -226,12 +284,13 @@ def main() -> int:
     """Main CLI entrypoint."""
     response, progress = isolate_standard_streams()
     harden_environment()
+    system_proxy = skip_unreachable_system_proxy()
     ensure_deploy_importable()
     sys.dont_write_bytecode = True
     warnings.simplefilter("ignore")
     if "--self-check" in sys.argv[1:]:
         try:
-            report = self_check()
+            report = self_check(system_proxy)
         except (Exception, SystemExit) as exc:
             report = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         _write(response, json.dumps(report, sort_keys=True))

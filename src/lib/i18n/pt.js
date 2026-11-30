@@ -481,6 +481,8 @@ export const pt = {
           failed: 'Algo deu errado durante a configuração.',
           timeout: 'A configuração demorou demais e foi interrompida.',
           secretStore: 'Não foi possível salvar o token de acesso no chaveiro deste computador. Retomar cria um novo.',
+          secretStoreRefused: 'O chaveiro deste computador não deixou o Manga Cleaner salvar o token de acesso, porque o aviso foi cancelado ou o chaveiro está bloqueado. Escolha Retomar e permita o acesso quando for pedido. No Mac, escolha Sempre Permitir.',
+          helperCrashed: 'O auxiliar de configuração da nuvem parou antes de responder. No Mac, mova o Manga Cleaner para a pasta Aplicativos, abra-o de lá e tente de novo.',
           configWrite: 'Não foi possível salvar o endpoint neste computador. Retomar tenta de novo.',
           cancelled: 'Você interrompeu a configuração.',
           request: 'O app e o auxiliar de configuração não se entenderam. Atualize o app e tente de novo.',

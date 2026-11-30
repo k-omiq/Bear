@@ -271,6 +271,21 @@ impl OsKeyringSecretStore {
 /// again, until the person acts on the credential or opens its settings.
 pub const READ_DENIED: &str = "OS credential store access was denied";
 
+/// The error a [`SecretStore`] write returns when the person cancelled or
+/// denied the keychain prompt.
+pub const WRITE_REFUSED: &str = "OS credential store write was cancelled or refused";
+
+/// The error a [`SecretStore`] call returns when the store is locked, would
+/// need a prompt it may not show, or did not accept the unlock password.
+pub const STORE_LOCKED: &str = "OS credential store is locked or inaccessible";
+
+/// Whether a [`SecretManager::store_secret`] error is the store refusing the
+/// write (a cancelled, denied or locked keychain), which asking again can get
+/// past, as opposed to the store failing.
+pub fn is_refusal(reason: &str) -> bool {
+    reason == WRITE_REFUSED || reason == STORE_LOCKED
+}
+
 /// Whether a platform failure is the person cancelling the prompt, as opposed
 /// to the store failing. A locked or non-interactive keychain
 /// (`errSecInteractionNotAllowed`) and a failed unlock (`errSecAuthFailed`) are
@@ -337,14 +352,12 @@ impl SecretStore for OsKeyringSecretStore {
             // platform failure. Name it, so the setup that needed the write
             // does not read as a keychain that is down.
             Err(keyring::Error::PlatformFailure(err)) if is_denial(err.as_ref()) => {
-                Err("OS credential store write was cancelled or refused".to_string())
+                Err(WRITE_REFUSED.to_string())
             }
             Err(keyring::Error::PlatformFailure(err)) if is_locked(err.as_ref()) => {
-                Err("OS credential store is locked or inaccessible".to_string())
+                Err(STORE_LOCKED.to_string())
             }
-            Err(keyring::Error::NoStorageAccess(_)) => {
-                Err("OS credential store is locked or inaccessible".to_string())
-            }
+            Err(keyring::Error::NoStorageAccess(_)) => Err(STORE_LOCKED.to_string()),
             Err(keyring::Error::PlatformFailure(_)) => {
                 Err("OS credential store service is unreachable".to_string())
             }
@@ -749,7 +762,15 @@ impl SecretManager {
             // racing the OS write cannot restore the previous value afterward.
             let mut state = self.lock_reads();
             self.invalidate_locked(&mut state, key)?;
-            written.map_err(|_| "OS credential store write failed".to_string())?;
+            // Only the store's own fixed refusals pass through: any other
+            // backend text could echo the secret.
+            written.map_err(|reason| {
+                if is_refusal(&reason) {
+                    reason
+                } else {
+                    "OS credential store write failed".to_string()
+                }
+            })?;
             // Clean up session override copy if now storing persistently in OS keyring
             self.session.delete_secret(key)?;
             self.unlocked.set_secret(key, &secret)?;
@@ -1032,6 +1053,43 @@ mod tests {
         let active = manager.get_secret(&key).unwrap().unwrap();
         assert_eq!(active.expose_str().unwrap(), "session-token");
         assert_eq!(manager.get_summary(&key).unwrap().backend, StorageBackendKind::Session);
+    }
+
+    #[test]
+    fn a_refused_or_locked_keychain_write_keeps_its_reason() {
+        struct Refusing(&'static str);
+        impl SecretStore for Refusing {
+            fn get_secret(&self, _key: &SecretKey) -> Result<Option<SecretValue>, String> {
+                Ok(None)
+            }
+            fn set_secret(&self, _key: &SecretKey, _secret: &SecretValue) -> Result<(), String> {
+                Err(self.0.to_string())
+            }
+            fn delete_secret(&self, _key: &SecretKey) -> Result<(), String> {
+                Ok(())
+            }
+            fn has_secret(&self, _key: &SecretKey) -> Result<bool, String> {
+                Ok(false)
+            }
+            fn backend_kind(&self) -> StorageBackendKind {
+                StorageBackendKind::Keyring
+            }
+            fn is_available(&self) -> bool {
+                true
+            }
+        }
+
+        let key = SecretKey::new(CloudProvider::Modal, "mc-test", "fingerprint-1", SecretRole::Runtime);
+        for reason in [WRITE_REFUSED, STORE_LOCKED] {
+            let manager = SecretManager::new(Box::new(Refusing(reason)));
+            let err = manager.store_secret(&key, SecretValue::new("token"), false).unwrap_err();
+            assert_eq!(err, reason);
+            assert!(is_refusal(&err));
+        }
+        let manager = SecretManager::new(Box::new(Refusing("OS credential store service is unreachable")));
+        let err = manager.store_secret(&key, SecretValue::new("token"), false).unwrap_err();
+        assert_eq!(err, "OS credential store write failed");
+        assert!(!is_refusal(&err));
     }
 
     #[test]

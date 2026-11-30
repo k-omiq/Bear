@@ -32,6 +32,12 @@ it('keeps the profile accessible when credential removal fails', async () => {
   expect((await api.readInferenceConfig()).modalProfiles.studio).toBeTruthy()
 })
 
+it('names a refused keychain and a helper that stopped, apart from the general failures', () => {
+  expect(setupErrorKey('ERR_SECRET_STORE_REFUSED', 'apply')).toBe('settings.cloud.setup.error.secretStoreRefused')
+  expect(setupErrorKey('ERR_SECRET_STORE', 'apply')).toBe('settings.cloud.setup.error.secretStore')
+  expect(setupErrorKey('ERR_HELPER_CRASHED', 'apply')).toBe('settings.cloud.setup.error.helperCrashed')
+})
+
 it('says a refused plan only after Review, and a key for another account after Resume or Clean up', () => {
   expect(setupErrorKey('ERR_UNAPPROVED_PLAN', 'apply')).toBe('settings.cloud.setup.error.planChanged')
   expect(setupErrorKey('ERR_UNAPPROVED_PLAN', 'resume')).toBe('settings.cloud.setup.error.wrongAccount')

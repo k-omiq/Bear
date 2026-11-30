@@ -481,6 +481,8 @@ export const fr = {
           failed: 'Un problème est survenu pendant la configuration.',
           timeout: 'La configuration a pris trop de temps et a été arrêtée.',
           secretStore: 'Le jeton d’accès n’a pas pu être enregistré dans le trousseau de cet ordinateur. Reprendre en crée un nouveau.',
+          secretStoreRefused: 'Le trousseau de cet ordinateur n’a pas laissé Manga Cleaner enregistrer le jeton d’accès : sa demande a été annulée ou le trousseau est verrouillé. Choisissez Reprendre et autorisez l’accès lorsqu’il est demandé. Sur un Mac, choisissez Toujours autoriser.',
+          helperCrashed: 'L’assistant de configuration cloud s’est arrêté avant de répondre. Sur un Mac, placez Manga Cleaner dans le dossier Applications, ouvrez-le depuis ce dossier, puis réessayez.',
           configWrite: 'L’endpoint n’a pas pu être enregistré sur cet ordinateur. Reprendre réessaie.',
           cancelled: 'Vous avez arrêté la configuration.',
           request: 'L’application et son assistant de configuration ne se sont pas compris. Mettez à jour l’application et réessayez.',

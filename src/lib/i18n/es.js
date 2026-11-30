@@ -481,6 +481,8 @@ export const es = {
           failed: 'Algo salió mal durante la configuración.',
           timeout: 'La configuración tardó demasiado y se detuvo.',
           secretStore: 'No se pudo guardar el token de acceso en el llavero de este equipo. Reanudar crea uno nuevo.',
+          secretStoreRefused: 'El llavero de este equipo no permitió que Manga Cleaner guardara el token de acceso, porque se canceló su aviso o el llavero está bloqueado. Elige Reanudar y permite el acceso cuando se te pida. En un Mac, elige Permitir siempre.',
+          helperCrashed: 'El asistente de configuración en la nube se detuvo antes de responder. En un Mac, mueve Manga Cleaner a la carpeta Aplicaciones, ábrelo desde allí e inténtalo de nuevo.',
           configWrite: 'No se pudo guardar el endpoint en este equipo. Reanudar lo intenta de nuevo.',
           cancelled: 'Detuviste la configuración.',
           request: 'La aplicación y su asistente de configuración no se entendieron. Actualiza la aplicación e inténtalo de nuevo.',

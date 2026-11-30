@@ -204,8 +204,10 @@ const ERROR_KEYS = new Map([
   ['ERR_PROVIDER_UNAVAILABLE', 'settings.cloud.setup.error.unavailable'],
   ['ERR_HELPER_MISSING', 'settings.cloud.setup.error.helperMissing'],
   ['ERR_EXECUTION_FAILED', 'settings.cloud.setup.error.failed'],
+  ['ERR_HELPER_CRASHED', 'settings.cloud.setup.error.helperCrashed'],
   ['ERR_EXECUTION_TIMEOUT', 'settings.cloud.setup.error.timeout'],
   ['ERR_SECRET_STORE', 'settings.cloud.setup.error.secretStore'],
+  ['ERR_SECRET_STORE_REFUSED', 'settings.cloud.setup.error.secretStoreRefused'],
   ['ERR_CONFIG_WRITE', 'settings.cloud.setup.error.configWrite'],
   ['ERR_CANCELLED', 'settings.cloud.setup.error.cancelled'],
   // The Modal token step saw a create intent with no recorded token: one may

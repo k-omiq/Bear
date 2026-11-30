@@ -550,6 +550,8 @@ export const en = {
           failed: 'Something went wrong during setup.',
           timeout: 'Setup took too long and was stopped.',
           secretStore: 'The access token could not be saved in this computer’s keychain. Resume creates a new one.',
+          secretStoreRefused: 'This computer’s keychain did not let Manga Cleaner save the access token, because its prompt was cancelled or the keychain is locked. Choose Resume and allow access when asked. On a Mac, choose Always Allow.',
+          helperCrashed: 'The cloud setup helper stopped before it answered. On a Mac, move Manga Cleaner to the Applications folder, open it from there, then try again.',
           configWrite: 'The endpoint could not be saved on this computer. Resume tries again.',
           cancelled: 'You stopped setup.',
           request: 'The app and its setup helper did not understand each other. Update the app and try again.',

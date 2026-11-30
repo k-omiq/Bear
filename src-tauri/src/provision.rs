@@ -40,7 +40,7 @@ use crate::inference::commands::{
 use crate::inference::config::{self, CloudProfile, InferenceConfig};
 use crate::inference::consent::ConsentService;
 use crate::inference::secrets::{
-    decode_modal_runtime_secret, encode_modal_runtime_secret, SecretKey, SecretManager,
+    self, decode_modal_runtime_secret, encode_modal_runtime_secret, SecretKey, SecretManager,
     SecretRole, SecretValue,
 };
 
@@ -69,6 +69,14 @@ pub const ERR_EXECUTION_TIMEOUT: &str = "ERR_EXECUTION_TIMEOUT";
 /// The runtime credential could not be written to the OS keyring. `resume`
 /// issues a fresh one, so the UI offers Resume.
 pub const ERR_SECRET_STORE: &str = "ERR_SECRET_STORE";
+/// The OS keyring refused the runtime credential: its prompt was cancelled or
+/// denied, or it is locked. On macOS this follows every update of an ad-hoc
+/// signed build, which the keychain sees as a new app. Resume asks again.
+pub const ERR_SECRET_STORE_REFUSED: &str = "ERR_SECRET_STORE_REFUSED";
+/// The helper ended without an answer: it crashed, or the system stopped it
+/// (on macOS a code-signing or Gatekeeper refusal is SIGKILL). The message and
+/// the dev log say how it ended.
+pub const ERR_HELPER_CRASHED: &str = "ERR_HELPER_CRASHED";
 /// The installed profile could not be saved to or selected in `inference.json`.
 pub const ERR_CONFIG_WRITE: &str = "ERR_CONFIG_WRITE";
 /// `cancel_cloud_provisioner` stopped the helper. Same code the browser mock uses.
@@ -794,23 +802,18 @@ pub fn execute_helper_subprocess(
         for line in &stderr_tail {
             eprintln!("cloud setup helper stderr: {line}");
         }
-        return if wrote {
-            make_error_response(
-                request_id,
-                ERR_INVALID_PAYLOAD,
-                &format!("Provisioner helper exited without a protocol response ({how})"),
-                Some("Ensure provisioner dependencies are satisfied and real SDKs are configured."),
-                None,
-            )
+        let message = if wrote {
+            format!("Provisioner helper exited without a protocol response ({how})")
         } else {
-            make_error_response(
-                request_id,
-                ERR_INVALID_PAYLOAD,
-                "Failed to write request payload to helper stdin",
-                Some("Ensure helper process is not immediately terminating."),
-                None,
-            )
+            format!("Provisioner helper ended before it read the request ({how})")
         };
+        return make_error_response(
+            request_id,
+            ERR_HELPER_CRASHED,
+            &message,
+            Some("Open Manga Cleaner from the Applications folder and try again. The dev log has the helper's last output."),
+            None,
+        );
     }
 
     match serde_json::from_str::<serde_json::Value>(trimmed) {
@@ -970,6 +973,10 @@ const INSTALL_SECRET: InstallError = (
     ERR_SECRET_STORE,
     "The runtime credential could not be saved to the system credential manager. Resume the setup to issue a new one.",
 );
+const INSTALL_SECRET_REFUSED: InstallError = (
+    ERR_SECRET_STORE_REFUSED,
+    "The system credential manager refused the runtime credential: its prompt was cancelled or denied, or it is locked. Resume the setup and allow access when asked.",
+);
 
 fn save_installation(
     response: &Value,
@@ -1032,7 +1039,11 @@ fn save_installation(
         // The reason (a cancelled keychain prompt, a locked keychain) names no
         // secret; the dev log is where it can be read.
         eprintln!("cloud setup: saving the runtime credential failed: {reason}");
-        INSTALL_SECRET
+        if secrets::is_refusal(&reason) {
+            INSTALL_SECRET_REFUSED
+        } else {
+            INSTALL_SECRET
+        }
     })?;
     // A `resume` re-issues the credential of an installation the user may
     // have renamed; keep their name and the original creation time.
@@ -1980,6 +1991,36 @@ echo '{"protocol_version":"1.0.0","request_id":"req-fake-1","success":true,"data
 
     #[cfg(unix)]
     #[test]
+    fn a_helper_the_system_kills_says_how_it_ended() {
+        let dir = scratch("killed");
+        let helper = fake_helper(
+            &dir,
+            "cat > /dev/null\necho 'bootloader: could not load Python' >&2\nkill -9 $$",
+        );
+        let stop = AtomicBool::new(false);
+        let (response, _) = run_fake(&helper, &dir, Duration::from_secs(30), &stop);
+        assert_eq!(response["success"], false);
+        assert_eq!(response["error"]["code"], ERR_HELPER_CRASHED);
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("signal 9"), "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_exits_without_an_answer_gives_its_exit_code() {
+        let dir = scratch("silent");
+        let helper = fake_helper(&dir, "cat > /dev/null\nexit 3");
+        let stop = AtomicBool::new(false);
+        let (response, _) = run_fake(&helper, &dir, Duration::from_secs(30), &stop);
+        assert_eq!(response["error"]["code"], ERR_HELPER_CRASHED);
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("exit code 3"), "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_helper_answering_for_another_request_is_rejected() {
         let dir = scratch("mismatch");
         let helper = fake_helper(
@@ -2440,6 +2481,58 @@ echo '{"protocol_version":"1.0.0","request_id":"req-other","success":true,"data"
         let saved = config::read_inference_config_from_path(&path).unwrap();
         assert!(saved.modal_profiles.is_empty());
         assert_eq!(saved.selected_target, ExecutionTarget::Local);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A keychain whose prompt was cancelled, as macOS answers after an update
+    /// of an ad-hoc signed build.
+    struct RefusingKeyring;
+
+    impl SecretStore for RefusingKeyring {
+        fn get_secret(&self, _: &SecretKey) -> Result<Option<SecretValue>, String> {
+            Ok(None)
+        }
+        fn set_secret(&self, _: &SecretKey, _: &SecretValue) -> Result<(), String> {
+            Err(secrets::WRITE_REFUSED.into())
+        }
+        fn delete_secret(&self, _: &SecretKey) -> Result<(), String> {
+            Ok(())
+        }
+        fn has_secret(&self, _: &SecretKey) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn backend_kind(&self) -> StorageBackendKind {
+            StorageBackendKind::Keyring
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_refused_keychain_write_is_its_own_code_and_saves_no_profile() {
+        let dir = scratch("ic1-keyring-refused");
+        let path = dir.join("inference.json");
+        let secrets = SecretManager::new(Box::new(RefusingKeyring));
+        let installer = Installer {
+            config_path: Some(&path),
+            secrets: &secrets,
+            verify: &reachable,
+            setup_key: None,
+            keep_selected_target: false,
+        };
+
+        let out = complete_installation(
+            installed("modal", "mc-ab12cd", MODAL_ENDPOINT, modal_credential()),
+            CloudProvider::Modal,
+            &installer,
+        );
+
+        assert_eq!(out["success"], false);
+        assert_eq!(out["error"]["code"], ERR_SECRET_STORE_REFUSED);
+        assert!(!out.to_string().contains("ws-token-secret-1"));
+        let saved = config::read_inference_config_from_path(&path).unwrap();
+        assert!(saved.modal_profiles.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
