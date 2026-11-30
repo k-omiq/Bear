@@ -289,6 +289,22 @@ fn is_denial(_err: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
     false
 }
 
+/// A keychain that is locked, would need a prompt it may not show
+/// (`errSecInteractionNotAllowed`) or refused the login password
+/// (`errSecAuthFailed`).
+#[cfg(target_os = "macos")]
+fn is_locked(err: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    const AUTH_FAILED: i32 = -25293;
+    const INTERACTION_NOT_ALLOWED: i32 = -25308;
+    err.downcast_ref::<security_framework::base::Error>()
+        .is_some_and(|err| matches!(err.code(), AUTH_FAILED | INTERACTION_NOT_ALLOWED))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_locked(_err: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    false
+}
+
 impl SecretStore for OsKeyringSecretStore {
     fn get_secret(&self, key: &SecretKey) -> Result<Option<SecretValue>, String> {
         match Self::entry(key)?.get_password() {
@@ -317,6 +333,15 @@ impl SecretStore for OsKeyringSecretStore {
         let written = Self::entry(key)?.set_password(str_val);
         match written {
             Ok(()) => Ok(()),
+            // On macOS a cancelled or refused keychain prompt comes back as a
+            // platform failure. Name it, so the setup that needed the write
+            // does not read as a keychain that is down.
+            Err(keyring::Error::PlatformFailure(err)) if is_denial(err.as_ref()) => {
+                Err("OS credential store write was cancelled or refused".to_string())
+            }
+            Err(keyring::Error::PlatformFailure(err)) if is_locked(err.as_ref()) => {
+                Err("OS credential store is locked or inaccessible".to_string())
+            }
             Err(keyring::Error::NoStorageAccess(_)) => {
                 Err("OS credential store is locked or inaccessible".to_string())
             }

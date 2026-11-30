@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -138,6 +138,11 @@ const WAIT_INTERVAL: Duration = Duration::from_millis(40);
 /// started can hold its pipes open after it exits; the answer is not worth
 /// waiting on forever.
 const READER_GRACE: Duration = Duration::from_secs(5);
+/// Non-progress stderr lines kept from a helper run, for the dev log when it
+/// ends without an answer. The helper points fd 2 at /dev/null once it starts,
+/// so what reaches here is the one-file bootloader, the dynamic loader or a
+/// crash before `main`: the lines that say why a helper never answered.
+const STDERR_TAIL_LINES: usize = 20;
 /// Bound on each `python` probe of the development fallback.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The sidecar's name. Tauri's `externalBin` ships it next to the main
@@ -594,7 +599,7 @@ pub struct HelperRun<'a> {
 }
 
 enum Ended {
-    Exited,
+    Exited(ExitStatus),
     Stopped,
     TimedOut,
     Lost,
@@ -680,15 +685,21 @@ pub fn execute_helper_subprocess(
     std::thread::spawn(move || {
         let _ = stdout_tx.send(read_bounded(stdout, MAX_RESPONSE_BYTES));
     });
-    let (stderr_tx, stderr_rx) = mpsc::channel::<()>();
+    let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<String>>();
     let provider = run.provider;
     std::thread::spawn(move || {
+        let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
         for_each_line(stderr, |line| {
             if let Some(progress) = parse_progress_line(line, provider) {
                 on_progress(&progress);
+            } else if !line.is_empty() {
+                if tail.len() == STDERR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(String::from_utf8_lossy(line).into_owned());
             }
         });
-        let _ = stderr_tx.send(());
+        let _ = stderr_tx.send(tail.into_iter().collect());
     });
     // Written from its own thread so a helper that never reads stdin cannot
     // stall the stop flag and the timeout below. Closing stdin signals EOF.
@@ -701,7 +712,7 @@ pub fn execute_helper_subprocess(
     let started = Instant::now();
     let ended = loop {
         match child.try_wait() {
-            Ok(Some(_status)) => break Ended::Exited,
+            Ok(Some(status)) => break Ended::Exited(status),
             Ok(None) => {}
             Err(_) => break Ended::Lost,
         }
@@ -714,8 +725,8 @@ pub fn execute_helper_subprocess(
         std::thread::sleep(WAIT_INTERVAL);
     };
 
-    match ended {
-        Ended::Exited => {}
+    let status = match ended {
+        Ended::Exited(status) => status,
         Ended::Stopped => {
             kill_helper(&mut child);
             return cancelled_response(request_id);
@@ -746,10 +757,10 @@ pub fn execute_helper_subprocess(
                 None,
             );
         }
-    }
+    };
 
     // Progress the helper wrote before exiting goes out before its answer.
-    let _ = stderr_rx.recv_timeout(READER_GRACE);
+    let stderr_tail = stderr_rx.recv_timeout(READER_GRACE).unwrap_or_default();
     let Ok((raw_stdout, overflowed)) = stdout_rx.recv_timeout(READER_GRACE) else {
         return make_error_response(
             request_id,
@@ -775,11 +786,19 @@ pub fn execute_helper_subprocess(
     if trimmed.is_empty() {
         // The writer has finished: the child exited, so its stdin is closed.
         let wrote = writer.join().map(|result| result.is_ok()).unwrap_or(false);
+        let how = describe_exit(&status);
+        // The dev log is where a person can read why: a helper the system
+        // killed (an invalid signature is SIGKILL on macOS) or one whose
+        // bootloader could not load Python says so only on stderr.
+        eprintln!("cloud setup helper ended without an answer ({how})");
+        for line in &stderr_tail {
+            eprintln!("cloud setup helper stderr: {line}");
+        }
         return if wrote {
             make_error_response(
                 request_id,
                 ERR_INVALID_PAYLOAD,
-                "Provisioner helper exited without a protocol response",
+                &format!("Provisioner helper exited without a protocol response ({how})"),
                 Some("Ensure provisioner dependencies are satisfied and real SDKs are configured."),
                 None,
             )
@@ -821,6 +840,27 @@ pub fn execute_helper_subprocess(
             None,
         ),
     }
+}
+
+/// How a helper process ended, for the error and the dev log.
+fn describe_exit(status: &ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("exit code {code}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            let name = match signal {
+                6 => " (SIGABRT)",
+                9 => " (SIGKILL: on macOS often a code-signing or Gatekeeper refusal)",
+                11 => " (SIGSEGV)",
+                _ => "",
+            };
+            return format!("signal {signal}{name}");
+        }
+    }
+    "no exit status".to_string()
 }
 
 // ============================================================================
@@ -988,7 +1028,12 @@ fn save_installation(
     consent.invalidate_profile(provider, profile_id);
     let stored = installer.secrets.store_secret(&key, secret, false);
     consent.invalidate_profile(provider, profile_id);
-    stored.map_err(|_| INSTALL_SECRET)?;
+    stored.map_err(|reason| {
+        // The reason (a cancelled keychain prompt, a locked keychain) names no
+        // secret; the dev log is where it can be read.
+        eprintln!("cloud setup: saving the runtime credential failed: {reason}");
+        INSTALL_SECRET
+    })?;
     // A `resume` re-issues the credential of an installation the user may
     // have renamed; keep their name and the original creation time.
     let name = previous
