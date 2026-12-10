@@ -803,6 +803,18 @@ never written as though it were general.
 
 ## What has not been measured
 
+**Modal 1.7.0 for new accounts (2026-12-10): not run live.** New Modal workspaces start on
+image builder `2026.10` (Debian trixie base); older ones are on `2025.06`. The helper's Modal
+1.5.5 knew builder versions up to `2025.06` only, so setup on a new account (kbhuynh1,
+mc-0nk1hn) stopped at the image step with `VersionError` before anything was built. The helper
+now pins `modal[api-proxy-support]==1.7.0`, which knows `2026.10`; only `modal` and
+`synchronicity` changed in the lock. Checked offline: the provisioner suite, the SDK fidelity
+test, the signature of every SDK call the helper makes (same in both versions; proxy token
+`create` gained an optional `name`, `TokenData` gained `expires_at`, which is `None` for proxy
+tokens), and the snapshot order the render worker relies on. Not yet run: a setup on a
+`2026.10` account, the worker images built on trixie, a render on one, and an Update on an old
+`2025.06` account with the new helper.
+
 **Shared data folder with Pear (2026-11-25): what is still open.** The contract is
 `docs/shared-data-folder.md`.
 

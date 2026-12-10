@@ -6,12 +6,12 @@ build-backend = "setuptools.build_meta"
 name = "manga-cleaner-cloud-provisioner"
 version = "0.3.0"
 description = "Manga Cleaner cloud setup helper: provisions Modal or Beam from a pasted token"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
 modal = [
-    "modal[api-proxy-support]==1.5.5",
+    "modal[api-proxy-support]==1.7.0",
 ]
 beam = [
     "beam-client==0.2.211",
