@@ -1,7 +1,7 @@
 """In-memory stand-ins for the modal and beta9 SDKs, for tests only.
 
 Each fake has the call surface the drivers use, with the same parameter names as
-modal 1.5.5 and beta9 0.1.268 (test_sdk_fidelity checks that against the real
+modal 1.7.0 and beta9 0.1.268 (test_sdk_fidelity checks that against the real
 packages when they are installed). A fake cloud keeps what exists and records every
 call, so tests can assert on side effects, and `kill_after` raises `Killed` right
 after a chosen call has taken effect, which is what a process kill looks like to the
@@ -275,7 +275,7 @@ def build_fake_modal(cloud: FakeModalCloud) -> Any:
         def create(self) -> Any:
             cloud.record("proxy_tokens.create")
             n = next(_ids)
-            token = SimpleNamespace(token_id=f"wk-token{n:06d}", token_secret=f"ws-secret{n:06d}")
+            token = SimpleNamespace(token_id=f"wk-token{n:06d}", token_secret=f"ws-secret{n:06d}", expires_at=None)
             cloud.proxy_tokens[token.token_id] = {"secret": token.token_secret, "environments": []}
             cloud.done("proxy_tokens.create")
             return token

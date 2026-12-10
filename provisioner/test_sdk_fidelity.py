@@ -108,7 +108,7 @@ class ModalFidelity(SignatureChecks):
         real = {field.name for field in dataclasses.fields(modal.workspace.TokenData)}
         client = self.fake.Client.from_credentials("ak-good-token-id", "as-good-token-secret")
         issued = self.fake.Workspace.from_context(client=client).proxy_tokens.create()
-        self.assertEqual(real, {"token_id", "token_secret"})
+        self.assertEqual(real, {"token_id", "token_secret", "expires_at"})
         self.assertTrue(all(hasattr(issued, name) for name in real))
 
     def test_listing_data_fields(self) -> None:

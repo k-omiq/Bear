@@ -1,6 +1,6 @@
 """Modal driver: one installation in the user's Modal workspace.
 
-Every call below was checked against the modal 1.5.5 source. The SDK is imported
+Every call below was checked against the modal 1.7.0 source. The SDK is imported
 lazily inside a session and every call passes the session's explicit client, so the
 user's ~/.modal.toml, profiles and MODAL_TOKEN_* variables are never read (the CLI
 also points MODAL_CONFIG_PATH at a private empty path before anything imports modal).
