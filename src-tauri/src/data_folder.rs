@@ -1198,7 +1198,7 @@ fn copy_symlink(source: &Path, target: &Path) -> Result<(), String> {
 
 #[cfg(not(unix))]
 fn copy_symlink(source: &Path, target: &Path) -> Result<(), String> {
-    std::fs::copy(source, target).map(|_| ()).map_err(|e| plain_io(&source, &e))
+    std::fs::copy(source, target).map(|_| ()).map_err(|e| plain_io(source, &e))
 }
 
 /// Same relative paths and sizes, and the same files linked together where
@@ -1634,6 +1634,7 @@ pub fn quiet_refusal(check: &QuietCheck) -> Option<&'static str> {
 }
 
 /// The nearest folder of `path` that exists.
+#[cfg(unix)]
 fn existing_ancestor(path: &Path) -> Option<&Path> {
     let mut at = path;
     while !at.exists() {
